@@ -1,0 +1,174 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cars-2688-mongo
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cars-2688-django
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cars-2688-mongo
+spec:
+  selector:
+    app: cars-2688-mongo
+  ports:
+    - port: 27017
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cars-2688-mongo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cars-2688-mongo
+  template:
+    metadata:
+      labels:
+        app: cars-2688-mongo
+    spec:
+      containers:
+        - name: mongo
+          image: mongo:8.0
+          args: ["--wiredTigerCacheSizeGB", "0.25"]
+          ports:
+            - containerPort: 27017
+          resources:
+            requests:
+              cpu: 75m
+              memory: 220Mi
+            limits:
+              memory: 600Mi
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)"]
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cars-2688-mongo
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cars-2688-dealer
+spec:
+  selector:
+    app: cars-2688-dealer
+  ports:
+    - port: 3030
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cars-2688-dealer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cars-2688-dealer
+  template:
+    metadata:
+      labels:
+        app: cars-2688-dealer
+    spec:
+      containers:
+        - name: dealer
+          image: DEALER_IMAGE
+          env:
+            - name: MONGO_URL
+              value: mongodb://cars-2688-mongo:27017/dealershipsDB
+          ports:
+            - containerPort: 3030
+          resources:
+            requests:
+              cpu: 30m
+              memory: 96Mi
+            limits:
+              memory: 275Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3030
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cars-2688-web
+spec:
+  selector:
+    app: cars-2688-web
+  ports:
+    - port: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cars-2688-web
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cars-2688-web
+  template:
+    metadata:
+      labels:
+        app: cars-2688-web
+    spec:
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: web
+          image: WEB_IMAGE
+          envFrom:
+            - secretRef:
+                name: cars-2688-config
+          env:
+            - name: DJANGO_DEBUG
+              value: "0"
+            - name: DEALER_API_URL
+              value: http://cars-2688-dealer:3030
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:
+              cpu: 75m
+              memory: 140Mi
+            limits:
+              memory: 350Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cars-2688-django

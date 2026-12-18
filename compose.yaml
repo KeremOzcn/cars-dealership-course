@@ -1,0 +1,54 @@
+services:
+  mongo_db:
+    image: mongo:8.0
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+  dealer:
+    build: ./server/database
+    ports:
+      - "127.0.0.1:${DEALER_PORT:-13030}:3030"
+    depends_on:
+      mongo_db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3030').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+  sentiment:
+    build: ./server/djangoapp/microservices
+    ports:
+      - "127.0.0.1:${SENTIMENT_PORT:-15050}:5050"
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${WEB_PORT:-18080}:8000"
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY for this stack}"
+      DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "${DJANGO_CSRF_TRUSTED_ORIGINS:-}"
+      DJANGO_BEHIND_HTTPS_PROXY: "${DJANGO_BEHIND_HTTPS_PROXY:-0}"
+      DEALER_API_URL: "http://dealer:3030"
+      SENTIMENT_URL: "${SENTIMENT_URL:-http://sentiment:5050}"
+    volumes:
+      - django_data:/data
+    depends_on:
+      dealer:
+        condition: service_healthy
+      sentiment:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/healthz', timeout=3)"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+
+volumes:
+  mongo_data:
+  django_data:

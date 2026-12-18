@@ -1,104 +1,106 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const fs = require('fs');
-const  cors = require('cors')
-const app = express()
-const port = 3030;
+const Dealership = require('./dealership');
+const Review = require('./review');
+const { dealerships } = require('./data/dealerships.json');
+const { reviews } = require('./data/reviews.json');
 
-app.use(cors())
-app.use(require('body-parser').urlencoded({ extended: false }));
+const app = express();
+const port = Number(process.env.PORT || 3030);
+const states = new Map(dealerships.flatMap(({ state, st }) => [
+  [state.toLowerCase(), state],
+  [st.toLowerCase(), state],
+]));
+const numbers = mongoose.connection.collection('counters');
 
-const reviews_data = JSON.parse(fs.readFileSync("reviews.json", 'utf8'));
-const dealerships_data = JSON.parse(fs.readFileSync("dealerships.json", 'utf8'));
+app.use(express.json({ limit: '16kb' }));
 
-mongoose.connect("mongodb://mongo_db:27017/",{'dbName':'dealershipsDB'});
-
-
-const Reviews = require('./review');
-
-const Dealerships = require('./dealership');
-
-try {
-  Reviews.deleteMany({}).then(()=>{
-    Reviews.insertMany(reviews_data['reviews']);
-  });
-  Dealerships.deleteMany({}).then(()=>{
-    Dealerships.insertMany(dealerships_data['dealerships']);
-  });
-  
-} catch (error) {
-  res.status(500).json({ error: 'Error fetching documents' });
+function route(handler) {
+  return (req, res, next) => handler(req, res).catch(next);
 }
 
+function dealerId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
 
-// Express route to home
-app.get('/', async (req, res) => {
-    res.send("Welcome to the Mongoose API")
-});
+app.get('/', (_req, res) => res.send('Welcome to the Mongoose API'));
 
-// Express route to fetch all reviews
-app.get('/fetchReviews', async (req, res) => {
-  try {
-    const documents = await Reviews.find();
-    res.json(documents);
-  } catch (error) {
-    res.status(500).json({ error: 'Error fetching documents' });
+app.get('/fetchReviews', route(async (_req, res) => {
+  res.json(await Review.find().sort({ id: 1 }).lean());
+}));
+
+app.get('/fetchReviews/dealer/:id', route(async (req, res) => {
+  const id = dealerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid dealer ID' });
+  res.json(await Review.find({ dealership: id }).sort({ id: -1 }).lean());
+}));
+
+app.get('/fetchDealers', route(async (_req, res) => {
+  res.json(await Dealership.find().sort({ id: 1 }).lean());
+}));
+
+app.get('/fetchDealers/:state', route(async (req, res) => {
+  const state = states.get(req.params.state.toLowerCase());
+  const dealers = state ? await Dealership.find({ state }).sort({ id: 1 }).lean() : [];
+  res.json(dealers);
+}));
+
+app.get('/fetchDealer/:id', route(async (req, res) => {
+  const id = dealerId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid dealer ID' });
+  res.json(await Dealership.find({ id }).lean());
+}));
+
+app.post('/insert_review', route(async (req, res) => {
+  const { name, dealership, review, purchase, purchase_date, car_make, car_model,
+    car_year, sentiment } = req.body || {};
+  const dealer = dealerId(dealership);
+  if (!dealer || !await Dealership.exists({ id: dealer })) {
+    return res.status(404).json({ error: 'Dealer not found' });
   }
-});
+  const counter = await numbers.findOneAndUpdate(
+    { _id: 'review' }, { $inc: { value: 1 } }, { returnDocument: 'after' }
+  );
+  const saved = await Review.create({
+    id: counter.value, name, dealership: dealer, review, purchase, purchase_date,
+    car_make, car_model, car_year, sentiment,
+  });
+  res.status(201).json(saved);
+}));
 
-// Express route to fetch reviews by a particular dealer
-app.get('/fetchReviews/dealer/:id', async (req, res) => {
-  try {
-    const documents = await Reviews.find({dealership: req.params.id});
-    res.json(documents);
-  } catch (error) {
-    res.status(500).json({ error: 'Error fetching documents' });
+app.use((error, _req, res, _next) => {
+  if (error.name === 'ValidationError' || error.status === 400) {
+    return res.status(400).json({ error: 'Invalid request data' });
   }
-});
-
-// Express route to fetch all dealerships
-app.get('/fetchDealers', async (req, res) => {
-//Write your code here
-});
-
-// Express route to fetch Dealers by a particular state
-app.get('/fetchDealers/:state', async (req, res) => {
-//Write your code here
-});
-
-// Express route to fetch dealer by a particular id
-app.get('/fetchDealer/:id', async (req, res) => {
-//Write your code here
-});
-
-//Express route to insert review
-app.post('/insert_review', express.raw({ type: '*/*' }), async (req, res) => {
-  data = JSON.parse(req.body);
-  const documents = await Reviews.find().sort( { id: -1 } )
-  let new_id = documents[0]['id']+1
-
-  const review = new Reviews({
-		"id": new_id,
-		"name": data['name'],
-		"dealership": data['dealership'],
-		"review": data['review'],
-		"purchase": data['purchase'],
-		"purchase_date": data['purchase_date'],
-		"car_make": data['car_make'],
-		"car_model": data['car_model'],
-		"car_year": data['car_year'],
-	});
-
-  try {
-    const savedReview = await review.save();
-    res.json(savedReview);
-  } catch (error) {
-		console.log(error);
-    res.status(500).json({ error: 'Error inserting review' });
+  if (error.status === 413) {
+    return res.status(413).json({ error: 'Request body is too large' });
   }
+  console.error(error);
+  res.status(500).json({ error: 'Database operation failed' });
 });
 
-// Start the Express server
-app.listen(port, () => {
-  console.log(`Server is running on http://localhost:${port}`);
+async function seed(Model, records) {
+  await Model.bulkWrite(records.map((record) => ({
+    updateOne: {
+      filter: { id: record.id },
+      update: { $setOnInsert: record },
+      upsert: true,
+    },
+  })));
+}
+
+async function start() {
+  await mongoose.connect(process.env.MONGO_URL || 'mongodb://mongo_db:27017/dealershipsDB');
+  await Promise.all([Dealership.init(), Review.init()]);
+  await Promise.all([seed(Dealership, dealerships), seed(Review, reviews)]);
+  const lastReview = await Review.findOne().sort({ id: -1 }).select('id').lean();
+  await numbers.updateOne({ _id: 'review' }, { $max: { value: lastReview.id } }, { upsert: true });
+  app.listen(port, () => console.log(`Dealer API listening on port ${port}`));
+}
+
+start().catch(async (error) => {
+  console.error('Dealer API startup failed', error);
+  await mongoose.disconnect();
+  process.exitCode = 1;
 });

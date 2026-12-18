@@ -1,22 +1,41 @@
-# Uncomment the imports below before you add the function code
-# import requests
-import os
-from dotenv import load_dotenv
+from urllib.parse import quote
 
-load_dotenv()
+import requests
+from django.conf import settings
 
-backend_url = os.getenv(
-    'backend_url', default="http://localhost:3030")
-sentiment_analyzer_url = os.getenv(
-    'sentiment_analyzer_url',
-    default="http://localhost:5050/")
 
-# def get_request(endpoint, **kwargs):
-# Add code for get requests to back end
+class ServiceUnavailable(Exception):
+    pass
 
-# def analyze_review_sentiments(text):
-# request_url = sentiment_analyzer_url+"analyze/"+text
-# Add code for retrieving sentiments
 
-# def post_review(data_dict):
-# Add code for posting review
+def request_json(base_url, endpoint, *, payload=None, expected_type=dict):
+    url = f"{base_url.rstrip('/')}/{endpoint}"
+    try:
+        if payload is None:
+            response = requests.get(url, timeout=(3, 8))
+        else:
+            response = requests.post(url, json=payload, timeout=(3, 8))
+        response.raise_for_status()
+        result = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise ServiceUnavailable(endpoint) from exc
+    if not isinstance(result, expected_type):
+        raise ServiceUnavailable(endpoint)
+    return result
+
+
+def get_request(endpoint, *parts):
+    path = "/".join((endpoint, *(quote(str(part), safe="") for part in parts)))
+    return request_json(settings.DEALER_API_URL, path, expected_type=list)
+
+
+def analyze_review_sentiments(text):
+    result = request_json(settings.SENTIMENT_URL, "analyze", payload={"text": text})
+    sentiment = result.get("sentiment")
+    if sentiment not in ("positive", "negative", "neutral"):
+        raise ServiceUnavailable("analyze")
+    return sentiment
+
+
+def post_review(payload):
+    return request_json(settings.DEALER_API_URL, "insert_review", payload=payload)

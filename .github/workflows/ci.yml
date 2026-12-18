@@ -1,0 +1,64 @@
+name: Cars Dealership CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: server/frontend/package-lock.json
+      - name: Install Python dependencies
+        run: pip install -r server/requirements.txt -r server/djangoapp/microservices/requirements.txt ruff==0.17.8
+      - name: Lint Python
+        run: ruff check --isolated --select E4,E7,E9,F,I server
+      - name: Check migrations and Django configuration
+        working-directory: server
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+      - name: Validate Express JavaScript
+        run: |
+          node --check server/database/app.js
+          node --check server/database/dealership.js
+          node --check server/database/review.js
+      - name: Install React dependencies
+        working-directory: server/frontend
+        run: npm ci
+      - name: Lint and build the React client
+        working-directory: server/frontend
+        run: CI=true npm run build
+      - name: Start the integrated stack
+        run: |
+          export DJANGO_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          echo "::add-mask::$DJANGO_SECRET_KEY"
+          echo "DJANGO_SECRET_KEY=$DJANGO_SECRET_KEY" >> "$GITHUB_ENV"
+          docker compose up --build --wait
+      - name: Verify dealer, catalog and sentiment APIs
+        run: |
+          curl --fail --silent --show-error http://localhost:18080/djangoapp/get_dealers | jq -e '.dealers | length == 50'
+          curl --fail --silent --show-error http://localhost:18080/djangoapp/get_dealers/Kansas | jq -e '.dealers | length > 0 and all(.state == "Kansas")'
+          curl --fail --silent --show-error http://localhost:18080/djangoapp/dealer/15 | jq -e '.dealer[0].id == 15'
+          curl --fail --silent --show-error http://localhost:18080/djangoapp/reviews/dealer/15 | jq -e '.reviews | length > 0 and all(.dealership == 15)'
+          curl --fail --silent --show-error http://localhost:18080/djangoapp/get_cars | jq -e '(.CarMakes | length > 0) and (.CarModels | length > 0)'
+          curl --fail --silent --show-error http://localhost:15050/analyze/Fantastic%20services | jq -e '.sentiment == "positive"'
+      - name: Show service logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes

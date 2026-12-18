@@ -1,5 +1,4 @@
-requests
-Django
-Pillow
-gunicorn
-python-dotenv
+Django>=5.2.13,<5.3
+gunicorn>=23,<26
+requests>=2.32.5,<3
+whitenoise>=6.9,<7
