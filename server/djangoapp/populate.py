@@ -13,10 +13,8 @@ def initiate():
     for car in json.loads(records.read_text(encoding="utf-8"))["cars"]:
         if car["make"] not in makes:
             makes[car["make"]], _ = CarMake.objects.get_or_create(name=car["make"])
-        body_type = car["bodyType"].title()
-        if body_type == "Suv":
-            body_type = CarModel.BodyType.SUV
-        CarModel.objects.get_or_create(
+        body_type = car["bodyType"]
+        model, _ = CarModel.objects.get_or_create(
             make=makes[car["make"]],
             name=car["model"],
             year=car["year"],
@@ -26,3 +24,6 @@ def initiate():
                 ),
             },
         )
+        if model.body_type == CarModel.BodyType.OTHER and body_type in CarModel.BodyType.values:
+            model.body_type = body_type
+            model.save(update_fields=("body_type",))

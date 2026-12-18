@@ -1,3 +1,4 @@
+const { timingSafeEqual } = require('node:crypto');
 const express = require('express');
 const mongoose = require('mongoose');
 const Dealership = require('./dealership');
@@ -13,7 +14,20 @@ const states = new Map(dealerships.flatMap(({ state, st }) => [
 ]));
 const numbers = mongoose.connection.collection('counters');
 
-app.use(express.json({ limit: '16kb' }));
+app.get('/', (_req, res) => res.send('Welcome to the Mongoose API'));
+
+const token = Buffer.from(process.env.DEALER_API_TOKEN || '');
+if (token.length) {
+  app.use((req, res, next) => {
+    const supplied = Buffer.from(req.get('X-Dealer-Token') || '');
+    if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) {
+      return res.status(401).json({ error: 'Missing or invalid dealer API token' });
+    }
+    next();
+  });
+}
+
+app.use(express.json({ limit: '32kb' }));
 
 function route(handler) {
   return (req, res, next) => handler(req, res).catch(next);
@@ -23,8 +37,6 @@ function dealerId(value) {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
-
-app.get('/', (_req, res) => res.send('Welcome to the Mongoose API'));
 
 app.get('/fetchReviews', route(async (_req, res) => {
   res.json(await Review.find().sort({ id: 1 }).lean());

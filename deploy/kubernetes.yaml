@@ -48,6 +48,14 @@ spec:
         - name: mongo
           image: mongo:8.0
           args: ["--wiredTigerCacheSizeGB", "0.25"]
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              value: dealership
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cars-2688-database
+                  key: MONGO_PASSWORD
           ports:
             - containerPort: 27017
           resources:
@@ -97,7 +105,15 @@ spec:
           image: DEALER_IMAGE
           env:
             - name: MONGO_URL
-              value: mongodb://cars-2688-mongo:27017/dealershipsDB
+              valueFrom:
+                secretKeyRef:
+                  name: cars-2688-database
+                  key: MONGO_URL
+            - name: DEALER_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cars-2688-config
+                  key: DEALER_API_TOKEN
           ports:
             - containerPort: 3030
           resources:

@@ -12,8 +12,11 @@ class CarMake(models.Model):
 
 class CarModel(models.Model):
     class BodyType(models.TextChoices):
+        CONVERTIBLE = "Convertible", "Convertible"
         COUPE = "Coupe", "Coupe"
         HATCHBACK = "Hatchback", "Hatchback"
+        MINIVAN = "Minivan", "Minivan"
+        PICKUP = "Pickup", "Pickup"
         SEDAN = "Sedan", "Sedan"
         SUV = "SUV", "SUV"
         TRUCK = "Truck", "Truck"
